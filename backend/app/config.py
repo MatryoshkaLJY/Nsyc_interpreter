@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -21,6 +22,7 @@ DEFAULT_VSE_INSTALL_DIR = Path(
 ).expanduser()
 
 OCR_MODES = ("fast", "auto", "accurate")
+DEFAULT_SUBTITLE_AREAS = ((0.72, 0.98, 0.08, 0.92),)
 DEFAULT_OCR_MODE = os.getenv("OCR_MODE", "auto").strip().lower() or "auto"
 if DEFAULT_OCR_MODE not in OCR_MODES:
     DEFAULT_OCR_MODE = "auto"
@@ -68,8 +70,52 @@ def normalize_ocr_mode(value: str) -> str:
     return mode if mode in OCR_MODES else DEFAULT_OCR_MODE
 
 
+def _parse_subtitle_area(value) -> list[float] | None:
+    if not isinstance(value, list | tuple) or len(value) != 4:
+        return None
+    try:
+        ymin, ymax, xmin, xmax = (float(part) for part in value)
+    except (TypeError, ValueError):
+        return None
+    if not (0 <= ymin < ymax <= 1 and 0 <= xmin < xmax <= 1):
+        return None
+    if ymax - ymin < 0.02 or xmax - xmin < 0.02:
+        return None
+    return [round(ymin, 4), round(ymax, 4), round(xmin, 4), round(xmax, 4)]
+
+
+def normalize_subtitle_areas(value=None) -> list[list[float]]:
+    raw = value
+    if raw is None:
+        raw = os.getenv("NSYC_SUBTITLE_AREAS", "").strip() or os.getenv("NSYC_SUBTITLE_AREA", "").strip()
+    if isinstance(raw, str):
+        raw = raw.strip()
+        if not raw:
+            return [list(area) for area in DEFAULT_SUBTITLE_AREAS]
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            raw = [item.split(",") for item in raw.split(";") if item.strip()]
+    if isinstance(raw, list | tuple) and len(raw) == 4 and not isinstance(raw[0], list | tuple):
+        raw = [raw]
+    areas: list[list[float]] = []
+    if isinstance(raw, list | tuple):
+        for item in raw:
+            area = _parse_subtitle_area(item)
+            if area and area not in areas:
+                areas.append(area)
+            if len(areas) >= 8:
+                break
+    return areas or [list(area) for area in DEFAULT_SUBTITLE_AREAS]
+
+
+def subtitle_areas_json(value=None) -> str:
+    return json.dumps(normalize_subtitle_areas(value), separators=(",", ":"))
+
+
 def vse_defaults() -> dict[str, str]:
     return {
         "install_dir": str(DEFAULT_VSE_INSTALL_DIR),
         "ocr_mode": normalize_ocr_mode(os.getenv("OCR_MODE", DEFAULT_OCR_MODE)),
+        "subtitle_areas": subtitle_areas_json(),
     }

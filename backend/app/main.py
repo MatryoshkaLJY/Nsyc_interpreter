@@ -21,6 +21,7 @@ from .config import (
     WORKFOLDER,
     ensure_runtime_dirs,
     normalize_ocr_mode,
+    normalize_subtitle_areas,
 )
 from .health import runtime_blockers, tool_health
 from .pipeline import run_task
@@ -55,6 +56,11 @@ class FFmpegSettingsUpdate(BaseModel):
 class VSESettingsUpdate(BaseModel):
     install_dir: str = ""
     ocr_mode: str = DEFAULT_OCR_MODE
+    subtitle_areas: list[list[float]] | None = None
+
+
+class VSESubtitleAreasUpdate(BaseModel):
+    subtitle_areas: list[list[float]]
 
 
 def normalize_proxy_port(value: str) -> str:
@@ -324,13 +330,14 @@ def patch_subtitles(task_id: str, payload: SubtitlePatch) -> dict:
 @app.get("/api/tasks/{task_id}/debug/subtitles")
 def subtitle_debug(task_id: str) -> dict:
     from .adapters.speaker_cluster import assign_speakers
-    from .adapters.subtitle_ocr import SUBTITLE_COLOR_SAMPLE_WIDTH, SUBTITLE_CROP_FILTER
+    from .adapters.subtitle_ocr import SUBTITLE_COLOR_SAMPLE_WIDTH, combined_subtitle_area, subtitle_crop_filter
 
     task = database.get_task(task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found.")
     subtitles_file = _subtitles_path(task)
     video_file = _video_source_path(task)
+    subtitle_areas = database.get_vse_settings()["subtitle_areas"]
     entries = json.loads(subtitles_file.read_text(encoding="utf-8"))
     preview_entries = [dict(entry) for entry in entries]
     assign_speakers(preview_entries, preserve_existing=False)
@@ -353,7 +360,10 @@ def subtitle_debug(task_id: str) -> dict:
         "task_id": task_id,
         "video_file": str(video_file),
         "subtitles_file": str(subtitles_file),
-        "crop_filter": SUBTITLE_CROP_FILTER,
+        "crop_filter": subtitle_crop_filter(combined_subtitle_area(subtitle_areas)),
+        "crop_filters": [subtitle_crop_filter(tuple(area)) for area in subtitle_areas],
+        "subtitle_area": combined_subtitle_area(subtitle_areas),
+        "subtitle_areas": subtitle_areas,
         "color_sample_width": SUBTITLE_COLOR_SAMPLE_WIDTH,
         "speakers": speakers,
         "lines": lines,
@@ -361,8 +371,8 @@ def subtitle_debug(task_id: str) -> dict:
 
 
 @app.get("/api/tasks/{task_id}/debug/subtitles/{subtitle_id}/crop")
-def subtitle_debug_crop(task_id: str, subtitle_id: str, width: int = 640) -> Response:
-    from .adapters.subtitle_ocr import sample_subtitle_crop_image
+def subtitle_debug_crop(task_id: str, subtitle_id: str, width: int = 640, area_index: int | None = None) -> Response:
+    from .adapters.subtitle_ocr import combined_subtitle_area, sample_subtitle_crop_image
 
     task = database.get_task(task_id)
     if not task:
@@ -373,9 +383,33 @@ def subtitle_debug_crop(task_id: str, subtitle_id: str, width: int = 640) -> Res
     entry = next((item for item in entries if str(item.get("id")) == subtitle_id), None)
     if not entry:
         raise HTTPException(status_code=404, detail="Subtitle not found.")
-    image = sample_subtitle_crop_image(video_file, int(entry["start_ms"]), int(entry["end_ms"]), width)
+    subtitle_areas = database.get_vse_settings()["subtitle_areas"]
+    if area_index is not None and 0 <= area_index < len(subtitle_areas):
+        area = tuple(subtitle_areas[area_index])
+    else:
+        area = combined_subtitle_area(subtitle_areas)
+    image = sample_subtitle_crop_image(video_file, int(entry["start_ms"]), int(entry["end_ms"]), width, area)
     if not image:
         raise HTTPException(status_code=500, detail="Failed to render subtitle crop.")
+    return Response(content=image, media_type="image/jpeg")
+
+
+@app.get("/api/tasks/{task_id}/debug/frame")
+def subtitle_debug_frame(task_id: str, subtitle_id: str | None = None, width: int = 960) -> Response:
+    from .adapters.subtitle_ocr import sample_video_frame_image
+
+    task = database.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found.")
+    subtitles_file = _subtitles_path(task)
+    video_file = _video_source_path(task)
+    entries = json.loads(subtitles_file.read_text(encoding="utf-8"))
+    if not entries:
+        raise HTTPException(status_code=404, detail="Subtitles are not available yet.")
+    entry = next((item for item in entries if str(item.get("id")) == subtitle_id), entries[0])
+    image = sample_video_frame_image(video_file, int(entry["start_ms"]), int(entry["end_ms"]), width)
+    if not image:
+        raise HTTPException(status_code=500, detail="Failed to render video frame.")
     return Response(content=image, media_type="image/jpeg")
 
 
@@ -441,5 +475,14 @@ def get_vse_settings() -> dict:
 
 @app.post("/api/settings/vse")
 def save_vse_settings(payload: VSESettingsUpdate) -> dict:
-    database.save_vse_settings(payload.install_dir, normalize_ocr_mode(payload.ocr_mode))
+    subtitle_areas = None
+    if payload.subtitle_areas is not None:
+        subtitle_areas = normalize_subtitle_areas(payload.subtitle_areas)
+    database.save_vse_settings(payload.install_dir, normalize_ocr_mode(payload.ocr_mode), subtitle_areas)
+    return get_vse_settings()
+
+
+@app.post("/api/settings/vse/subtitle-areas")
+def save_vse_subtitle_areas(payload: VSESubtitleAreasUpdate) -> dict:
+    database.save_vse_subtitle_areas(normalize_subtitle_areas(payload.subtitle_areas))
     return get_vse_settings()

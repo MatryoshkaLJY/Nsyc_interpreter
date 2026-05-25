@@ -162,6 +162,7 @@ def test_subtitle_debug_returns_recluster_preview_and_crop(monkeypatch, tmp_path
     assert debug["lines"][0]["clustered_speaker_id"] == "speaker_1"
     assert debug["lines"][1]["clustered_speaker_id"] == "speaker_2"
     assert debug["speakers"] == ["speaker_1", "speaker_2"]
+    assert debug["subtitle_areas"] == [[0.72, 0.98, 0.08, 0.92]]
     assert crop.media_type == "image/jpeg"
     assert crop.body == b"jpeg-bytes"
 
@@ -170,12 +171,21 @@ def test_settings_vse_and_ytdlp(monkeypatch, tmp_path):
     configure_tmp_runtime(monkeypatch, tmp_path)
 
     ytdlp = main.save_ytdlp_settings(main.YtdlpSettingsUpdate(proxy_port="7890"))
-    vse = main.save_vse_settings(main.VSESettingsUpdate(install_dir="/tmp/vse", ocr_mode="fast"))
+    vse = main.save_vse_settings(
+        main.VSESettingsUpdate(
+            install_dir="/tmp/vse",
+            ocr_mode="fast",
+            subtitle_areas=[[0.7, 0.9, 0.1, 0.8], [0.4, 0.55, 0.2, 0.7]],
+        )
+    )
+    areas = main.save_vse_subtitle_areas(main.VSESubtitleAreasUpdate(subtitle_areas=[[0.72, 0.98, 0.08, 0.92]]))
 
     assert ytdlp == {"proxy_port": "7890"}
     assert vse["install_dir"] == "/tmp/vse"
     assert vse["ocr_mode"] == "fast"
     assert vse["ocr_modes"] == ["fast", "auto", "accurate"]
+    assert vse["subtitle_areas"] == [[0.7, 0.9, 0.1, 0.8], [0.4, 0.55, 0.2, 0.7]]
+    assert areas["subtitle_areas"] == [[0.72, 0.98, 0.08, 0.92]]
 
 
 def test_cors_origin_regex_allows_common_development_hosts(monkeypatch):

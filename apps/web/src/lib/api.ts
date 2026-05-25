@@ -65,6 +65,8 @@ export type SubtitleLine = {
   confidence: number
 }
 
+export type SubtitleArea = [number, number, number, number]
+
 export type SubtitleDebugLine = SubtitleLine & {
   clustered_speaker_id: string
 }
@@ -74,6 +76,9 @@ export type SubtitleDebugResponse = {
   video_file: string
   subtitles_file: string
   crop_filter: string
+  crop_filters: string[]
+  subtitle_area: SubtitleArea
+  subtitle_areas: SubtitleArea[]
   color_sample_width: number
   speakers: string[]
   lines: SubtitleDebugLine[]
@@ -108,6 +113,7 @@ export type VSESettings = {
   install_dir: string
   ocr_mode: "fast" | "auto" | "accurate"
   ocr_modes: Array<"fast" | "auto" | "accurate">
+  subtitle_areas: SubtitleArea[]
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -199,8 +205,14 @@ export function getSubtitleDebug(taskId: string) {
   return request<SubtitleDebugResponse>(`/api/tasks/${taskId}/debug/subtitles`)
 }
 
-export function subtitleCropUrl(taskId: string, subtitleId: string, width = 640) {
-  return `${API_BASE}/api/tasks/${taskId}/debug/subtitles/${subtitleId}/crop?width=${width}`
+export function subtitleCropUrl(taskId: string, subtitleId: string, width = 640, areaIndex?: number) {
+  const area = typeof areaIndex === "number" ? `&area_index=${areaIndex}` : ""
+  return `${API_BASE}/api/tasks/${taskId}/debug/subtitles/${subtitleId}/crop?width=${width}${area}`
+}
+
+export function subtitleDebugFrameUrl(taskId: string, subtitleId?: string, width = 960) {
+  const subtitle = subtitleId ? `&subtitle_id=${encodeURIComponent(subtitleId)}` : ""
+  return `${API_BASE}/api/tasks/${taskId}/debug/frame?width=${width}${subtitle}`
 }
 
 export function getYtdlpSettings() {
@@ -229,10 +241,17 @@ export function getVSESettings() {
   return request<VSESettings>("/api/settings/vse")
 }
 
-export function saveVSESettings(settings: { install_dir: string; ocr_mode: string }) {
+export function saveVSESettings(settings: { install_dir: string; ocr_mode: string; subtitle_areas?: SubtitleArea[] }) {
   return request<VSESettings>("/api/settings/vse", {
     method: "POST",
     body: JSON.stringify(settings),
+  })
+}
+
+export function saveSubtitleAreas(subtitleAreas: SubtitleArea[]) {
+  return request<VSESettings>("/api/settings/vse/subtitle-areas", {
+    method: "POST",
+    body: JSON.stringify({ subtitle_areas: subtitleAreas }),
   })
 }
 

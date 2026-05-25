@@ -1,13 +1,16 @@
 "use client"
 
 import Image from "next/image"
-import { use, useCallback, useEffect, useMemo, useState } from "react"
+import { type PointerEvent, use, useCallback, useEffect, useMemo, useState } from "react"
 import { RefreshCw } from "lucide-react"
 
 import {
+  SubtitleArea,
   SubtitleDebugLine,
   SubtitleDebugResponse,
   getSubtitleDebug,
+  saveSubtitleAreas,
+  subtitleDebugFrameUrl,
   subtitleCropUrl,
 } from "@/lib/api"
 import { AppHeader } from "@/components/app-header"
@@ -46,17 +49,56 @@ function speakerCounts(lines: SubtitleDebugLine[]) {
   )
 }
 
+function clamp(value: number) {
+  return Math.max(0, Math.min(1, value))
+}
+
+function normalizeArea(start: { x: number; y: number }, end: { x: number; y: number }): SubtitleArea | null {
+  const ymin = Math.min(start.y, end.y)
+  const ymax = Math.max(start.y, end.y)
+  const xmin = Math.min(start.x, end.x)
+  const xmax = Math.max(start.x, end.x)
+  if (ymax - ymin < 0.02 || xmax - xmin < 0.02) return null
+  return [
+    Number(ymin.toFixed(4)),
+    Number(ymax.toFixed(4)),
+    Number(xmin.toFixed(4)),
+    Number(xmax.toFixed(4)),
+  ]
+}
+
+function areaStyle(area: SubtitleArea) {
+  const [ymin, ymax, xmin, xmax] = area
+  return {
+    left: `${xmin * 100}%`,
+    top: `${ymin * 100}%`,
+    width: `${(xmax - xmin) * 100}%`,
+    height: `${(ymax - ymin) * 100}%`,
+  }
+}
+
+function areaLabel(area: SubtitleArea) {
+  return `y ${Math.round(area[0] * 100)}-${Math.round(area[1] * 100)}%, x ${Math.round(area[2] * 100)}-${Math.round(area[3] * 100)}%`
+}
+
 export default function SubtitleDebugPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
   const [debug, setDebug] = useState<SubtitleDebugResponse | null>(null)
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(true)
+  const [areas, setAreas] = useState<SubtitleArea[]>([])
+  const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null)
+  const [draftArea, setDraftArea] = useState<SubtitleArea | null>(null)
+  const [savingAreas, setSavingAreas] = useState(false)
+  const [areaMessage, setAreaMessage] = useState("")
 
   const load = useCallback(async () => {
     setLoading(true)
     setError("")
     try {
-      setDebug(await getSubtitleDebug(id))
+      const next = await getSubtitleDebug(id)
+      setDebug(next)
+      setAreas(next.subtitle_areas)
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载字幕调试数据失败")
     } finally {
@@ -73,6 +115,30 @@ export default function SubtitleDebugPage({ params }: { params: Promise<{ id: st
     [debug]
   )
   const counts = useMemo(() => speakerCounts(debug?.lines || []), [debug])
+  const frameSubtitleId = debug?.lines[0]?.id
+
+  const pointFromEvent = (event: PointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    return {
+      x: clamp((event.clientX - rect.left) / Math.max(1, rect.width)),
+      y: clamp((event.clientY - rect.top) / Math.max(1, rect.height)),
+    }
+  }
+
+  const saveAreas = async () => {
+    setSavingAreas(true)
+    setAreaMessage("")
+    try {
+      const saved = await saveSubtitleAreas(areas)
+      setAreas(saved.subtitle_areas)
+      await load()
+      setAreaMessage("ROI 已保存")
+    } catch (err) {
+      setAreaMessage(err instanceof Error ? err.message : "保存 ROI 失败")
+    } finally {
+      setSavingAreas(false)
+    }
+  }
 
   return (
     <main className="min-h-screen bg-[linear-gradient(135deg,#fff7fb_0%,#f2fbff_55%,#f7fff9_100%)] text-foreground">
@@ -115,6 +181,14 @@ export default function SubtitleDebugPage({ params }: { params: Promise<{ id: st
                   <dd>{nearWhiteCount}</dd>
                   <dt className="text-muted-foreground">裁剪滤镜</dt>
                   <dd className="break-all font-mono text-xs">{debug.crop_filter}</dd>
+                  <dt className="text-muted-foreground">字幕区域</dt>
+                  <dd className="font-mono text-xs">
+                    {debug.subtitle_areas.map((area, index) => (
+                      <span key={`${area.join("-")}-${index}`} className="mr-3">
+                        ROI {index + 1}: {areaLabel(area)}
+                      </span>
+                    ))}
+                  </dd>
                   <dt className="text-muted-foreground">采样宽度</dt>
                   <dd>{debug.color_sample_width}px</dd>
                   <dt className="text-muted-foreground">字幕文件</dt>
@@ -122,6 +196,84 @@ export default function SubtitleDebugPage({ params }: { params: Promise<{ id: st
                   <dt className="text-muted-foreground">视频文件</dt>
                   <dd className="break-all text-xs text-muted-foreground">{debug.video_file}</dd>
                 </dl>
+                <div className="grid gap-3">
+                  <div
+                    className="relative aspect-video w-full overflow-hidden rounded-md border border-border bg-black"
+                    onPointerDown={(event) => {
+                      const point = pointFromEvent(event)
+                      setDragStart(point)
+                      setDraftArea(null)
+                      event.currentTarget.setPointerCapture(event.pointerId)
+                    }}
+                    onPointerMove={(event) => {
+                      if (!dragStart) return
+                      setDraftArea(normalizeArea(dragStart, pointFromEvent(event)))
+                    }}
+                    onPointerUp={(event) => {
+                      if (dragStart) {
+                        const area = normalizeArea(dragStart, pointFromEvent(event))
+                        if (area) setAreas((current) => [...current, area].slice(0, 8))
+                      }
+                      setDragStart(null)
+                      setDraftArea(null)
+                      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                        event.currentTarget.releasePointerCapture(event.pointerId)
+                      }
+                    }}
+                    onPointerCancel={(event) => {
+                      setDragStart(null)
+                      setDraftArea(null)
+                      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                        event.currentTarget.releasePointerCapture(event.pointerId)
+                      }
+                    }}
+                  >
+                    <Image
+                      src={subtitleDebugFrameUrl(id, frameSubtitleId, 960)}
+                      alt="subtitle roi frame"
+                      fill
+                      unoptimized
+                      sizes="(min-width: 1024px) 960px, 100vw"
+                      className="object-contain"
+                    />
+                    {[...areas, ...(draftArea ? [draftArea] : [])].map((area, index) => (
+                      <div
+                        key={`${area.join("-")}-${index}`}
+                        className={
+                          index >= areas.length
+                            ? "pointer-events-none absolute border-2 border-dashed border-[#fb7299] bg-[#fb7299]/10"
+                            : "pointer-events-none absolute border-2 border-[#00aeec] bg-[#00aeec]/10"
+                        }
+                        style={areaStyle(area)}
+                      >
+                        <span className="absolute left-1 top-1 rounded-sm bg-black/65 px-1 text-[10px] text-white">
+                          {index + 1}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {areas.map((area, index) => (
+                      <Badge key={`${area.join("-")}-${index}`} variant="outline" className="h-auto gap-2 py-1">
+                        ROI {index + 1}: {areaLabel(area)}
+                        <button
+                          type="button"
+                          className="text-red-600"
+                          onClick={() => setAreas((current) => current.filter((_, itemIndex) => itemIndex !== index))}
+                        >
+                          删除
+                        </button>
+                      </Badge>
+                    ))}
+                    <Button variant="outline" onClick={() => setAreas([])} disabled={!areas.length || savingAreas}>
+                      清空
+                    </Button>
+                    <Button onClick={saveAreas} disabled={!areas.length || savingAreas}>
+                      {savingAreas ? "保存中" : "保存 ROI"}
+                    </Button>
+                    {areaMessage ? <span className="text-sm text-muted-foreground">{areaMessage}</span> : null}
+                  </div>
+                </div>
               </div>
             ) : loading ? (
               <div className="py-8 text-center text-sm text-muted-foreground">加载中</div>

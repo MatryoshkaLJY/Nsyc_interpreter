@@ -13,6 +13,8 @@ from .config import (
     ensure_runtime_dirs,
     ffmpeg_defaults,
     normalize_ocr_mode,
+    normalize_subtitle_areas,
+    subtitle_areas_json,
     vse_defaults,
     ytdlp_defaults,
 )
@@ -341,17 +343,24 @@ def save_ffmpeg_settings(video_encoder: str) -> None:
     set_setting("ffmpeg.video_encoder", video_encoder.strip())
 
 
-def get_vse_settings() -> dict[str, str]:
+def get_vse_settings() -> dict[str, Any]:
     defaults = vse_defaults()
     return {
         "install_dir": get_setting("vse.install_dir", defaults["install_dir"]),
         "ocr_mode": normalize_ocr_mode(get_setting("vse.ocr_mode", defaults["ocr_mode"])),
+        "subtitle_areas": normalize_subtitle_areas(get_setting("vse.subtitle_areas", defaults["subtitle_areas"])),
     }
 
 
-def save_vse_settings(install_dir: str, ocr_mode: str) -> None:
+def save_vse_settings(install_dir: str, ocr_mode: str, subtitle_areas=None) -> None:
     set_setting("vse.install_dir", install_dir.strip())
     set_setting("vse.ocr_mode", normalize_ocr_mode(ocr_mode))
+    if subtitle_areas is not None:
+        set_setting("vse.subtitle_areas", subtitle_areas_json(subtitle_areas))
+
+
+def save_vse_subtitle_areas(subtitle_areas) -> None:
+    set_setting("vse.subtitle_areas", subtitle_areas_json(subtitle_areas))
 
 
 def log_path(task_id: str) -> Path:

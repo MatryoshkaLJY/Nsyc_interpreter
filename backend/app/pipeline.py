@@ -233,6 +233,7 @@ class PipelineRunner:
             session,
             settings["ocr_mode"],
             settings["install_dir"],
+            settings["subtitle_areas"],
             lambda message: self.log(f"[subtitle_ocr] {message}"),
         )
         entries = _json.loads(self.artifacts.subtitles_file.read_text(encoding="utf-8"))
