@@ -30,7 +30,9 @@ import {
   getTaskLog,
   rerunTask,
   resumeTask,
+  saveTaskRoi,
   saveSubtitles,
+  taskRoiFrameUrl,
 } from "@/lib/api"
 import { useI18n } from "@/lib/i18n"
 import { statusBadgeClass } from "@/lib/status"
@@ -65,6 +67,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
+import { SubtitleRoiEditor } from "@/components/subtitle-roi-editor"
 
 function stageIcon(status: StageStatus) {
   if (status === "succeeded") return <CheckCircle2 className="size-5 text-[#00aeec]" />
@@ -191,6 +194,7 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
 
   const isRunning = task?.status === "running"
   const isFailed = task?.status === "failed"
+  const isWaitingRoi = task?.status === "waiting_roi"
   const isWaitingReview = task?.status === "waiting_review"
 
   useEffect(() => {
@@ -306,6 +310,28 @@ export default function TaskDetailPage({ params }: { params: Promise<{ id: strin
             )}
           </CardContent>
         </Card>
+
+        {isWaitingRoi && task?.session_path ? (
+          <Card>
+            <CardHeader>
+              <CardTitle>选择字幕 ROI</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                下载已完成。请在有字幕的画面上框选一个或多个字幕区域，然后继续处理。
+              </p>
+              <SubtitleRoiEditor
+                initialAreas={task.subtitle_areas}
+                frameUrl={(timeMs) => taskRoiFrameUrl(id, timeMs, 960)}
+                onSave={async (areas) => {
+                  const next = await saveTaskRoi(id, areas)
+                  setTask(next)
+                }}
+                saveLabel="保存 ROI 并继续"
+              />
+            </CardContent>
+          </Card>
+        ) : null}
 
         {isWaitingReview ? (
           <Card>

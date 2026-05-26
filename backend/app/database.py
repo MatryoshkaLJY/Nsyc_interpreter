@@ -47,6 +47,12 @@ def _ensure_task_columns(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE tasks ADD COLUMN review_completed INTEGER NOT NULL DEFAULT 0"
         )
+    if "roi_completed" not in existing:
+        conn.execute(
+            "ALTER TABLE tasks ADD COLUMN roi_completed INTEGER NOT NULL DEFAULT 0"
+        )
+    if "subtitle_areas" not in existing:
+        conn.execute("ALTER TABLE tasks ADD COLUMN subtitle_areas TEXT")
 
 
 def init_db() -> None:
@@ -59,6 +65,8 @@ def init_db() -> None:
               title TEXT,
               review_mode TEXT NOT NULL DEFAULT 'auto',
               review_completed INTEGER NOT NULL DEFAULT 0,
+              roi_completed INTEGER NOT NULL DEFAULT 0,
+              subtitle_areas TEXT,
               status TEXT NOT NULL,
               current_stage TEXT,
               session_path TEXT,
@@ -163,13 +171,17 @@ def create_task(
     new_id = task_id or str(uuid.uuid4())
     mode = normalize_review_mode(review_mode)
     created_at = now_iso()
+    subtitle_areas = subtitle_areas_json(get_vse_settings()["subtitle_areas"])
     with connect() as conn:
         conn.execute(
             """
-            INSERT INTO tasks (id, url, review_mode, review_completed, status, current_stage, created_at)
-            VALUES (?, ?, ?, 0, 'queued', ?, ?)
+            INSERT INTO tasks (
+              id, url, review_mode, review_completed, roi_completed,
+              subtitle_areas, status, current_stage, created_at
+            )
+            VALUES (?, ?, ?, 0, 0, ?, 'queued', ?, ?)
             """,
-            (new_id, url, mode, STAGES[0].name, created_at),
+            (new_id, url, mode, subtitle_areas, STAGES[0].name, created_at),
         )
         conn.executemany(
             """
@@ -207,12 +219,19 @@ def latest_task_id() -> str | None:
 def list_tasks(limit: int = 100) -> list[dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute(
-            "SELECT id, url, title, review_mode, review_completed, status, current_stage, "
+            "SELECT id, url, title, review_mode, review_completed, roi_completed, subtitle_areas, status, current_stage, "
             "final_video_path, error_message, created_at, started_at, completed_at FROM tasks "
             "ORDER BY created_at DESC, rowid DESC LIMIT ?",
             (limit,),
         ).fetchall()
-    return [dict(row) for row in rows]
+    tasks: list[dict[str, Any]] = []
+    for row in rows:
+        task = dict(row)
+        task["review_completed"] = bool(task.get("review_completed"))
+        task["roi_completed"] = bool(task.get("roi_completed"))
+        task["subtitle_areas"] = normalize_subtitle_areas(task.get("subtitle_areas"))
+        tasks.append(task)
+    return tasks
 
 
 def _sort_stages(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
@@ -231,6 +250,8 @@ def get_task(task_id: str) -> dict[str, Any] | None:
         ).fetchall()
     result = dict(task)
     result["review_completed"] = bool(result.get("review_completed"))
+    result["roi_completed"] = bool(result.get("roi_completed"))
+    result["subtitle_areas"] = normalize_subtitle_areas(result.get("subtitle_areas"))
     result["stages"] = _sort_stages(stages)
     return result
 
@@ -278,6 +299,19 @@ def mark_review_completed(task_id: str) -> None:
             WHERE id = ?
             """,
             (task_id,),
+        )
+
+
+def mark_roi_completed(task_id: str, subtitle_areas) -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            UPDATE tasks
+            SET status = 'queued', roi_completed = 1, subtitle_areas = ?,
+                error_message = NULL, completed_at = NULL
+            WHERE id = ?
+            """,
+            (subtitle_areas_json(subtitle_areas), task_id),
         )
 
 

@@ -75,6 +75,14 @@ class PipelineRunner:
         try:
             for stage in STAGES:
                 self._run_stage(stage.name)
+                if stage.name == "download" and self._should_pause_for_roi():
+                    database.update_task(
+                        self.task_id,
+                        status="waiting_roi",
+                        current_stage="download",
+                    )
+                    self.log("[download] Waiting for subtitle ROI selection")
+                    return
                 if stage.name == "subtitle_ocr" and self._should_pause_for_review():
                     database.update_task(
                         self.task_id,
@@ -117,6 +125,12 @@ class PipelineRunner:
         if not task:
             return False
         return task.get("review_mode") == "manual" and not task.get("review_completed")
+
+    def _should_pause_for_roi(self) -> bool:
+        task = database.get_task(self.task_id)
+        if not task:
+            return False
+        return not task.get("roi_completed")
 
     def log(self, message: str) -> None:
         _write_log(self.task_id, message)
@@ -220,7 +234,7 @@ class PipelineRunner:
             f"Vocals: {self.artifacts.vocals_file.name}, background: {self.artifacts.background_file.name}",
         )
 
-    def _subtitle_ocr(self, _: dict) -> None:
+    def _subtitle_ocr(self, task: dict) -> None:
         import json as _json
 
         from .adapters.subtitle_ocr import extract_subtitles
@@ -233,7 +247,7 @@ class PipelineRunner:
             session,
             settings["ocr_mode"],
             settings["install_dir"],
-            settings["subtitle_areas"],
+            task.get("subtitle_areas") or settings["subtitle_areas"],
             lambda message: self.log(f"[subtitle_ocr] {message}"),
         )
         entries = _json.loads(self.artifacts.subtitles_file.read_text(encoding="utf-8"))

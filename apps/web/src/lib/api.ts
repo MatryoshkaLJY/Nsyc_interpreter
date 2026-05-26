@@ -9,7 +9,7 @@ function configuredApiBase(): string {
 export const API_BASE = configuredApiBase()
 
 export type StageStatus = "pending" | "running" | "succeeded" | "failed"
-export type TaskStatus = "queued" | "running" | "waiting_review" | "succeeded" | "failed"
+export type TaskStatus = "queued" | "running" | "waiting_roi" | "waiting_review" | "succeeded" | "failed"
 export type ReviewMode = "auto" | "manual"
 
 export type TaskStage = {
@@ -29,6 +29,8 @@ export type Task = {
   title: string | null
   review_mode: ReviewMode
   review_completed: boolean
+  roi_completed: boolean
+  subtitle_areas: SubtitleArea[]
   status: TaskStatus
   current_stage: string | null
   session_path: string | null
@@ -46,6 +48,8 @@ export type TaskSummary = {
   title: string | null
   review_mode: ReviewMode
   review_completed: boolean
+  roi_completed: boolean
+  subtitle_areas: SubtitleArea[]
   status: TaskStatus
   current_stage: string | null
   final_video_path: string | null
@@ -82,6 +86,13 @@ export type SubtitleDebugResponse = {
   color_sample_width: number
   speakers: string[]
   lines: SubtitleDebugLine[]
+}
+
+export type TaskRoiResponse = {
+  task_id: string
+  video_file: string
+  subtitle_areas: SubtitleArea[]
+  roi_completed: boolean
 }
 
 export type ToolInfo = {
@@ -175,6 +186,17 @@ export function continueTask(taskId: string) {
   return request<Task>(`/api/tasks/${taskId}/continue`, { method: "POST" })
 }
 
+export function getTaskRoi(taskId: string) {
+  return request<TaskRoiResponse>(`/api/tasks/${taskId}/roi`)
+}
+
+export function saveTaskRoi(taskId: string, subtitleAreas: SubtitleArea[]) {
+  return request<Task>(`/api/tasks/${taskId}/roi`, {
+    method: "POST",
+    body: JSON.stringify({ subtitle_areas: subtitleAreas }),
+  })
+}
+
 export function createTask(url: string, reviewMode: ReviewMode) {
   return request<Task>("/api/tasks", {
     method: "POST",
@@ -213,6 +235,10 @@ export function subtitleCropUrl(taskId: string, subtitleId: string, width = 640,
 export function subtitleDebugFrameUrl(taskId: string, subtitleId?: string, width = 960) {
   const subtitle = subtitleId ? `&subtitle_id=${encodeURIComponent(subtitleId)}` : ""
   return `${API_BASE}/api/tasks/${taskId}/debug/frame?width=${width}${subtitle}`
+}
+
+export function taskRoiFrameUrl(taskId: string, timeMs = 3000, width = 960) {
+  return `${API_BASE}/api/tasks/${taskId}/roi/frame?width=${width}&time_ms=${timeMs}`
 }
 
 export function getYtdlpSettings() {

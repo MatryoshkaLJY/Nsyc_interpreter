@@ -113,6 +113,7 @@ const messages: Record<UiLanguage, Messages> = {
     status: {
       queued: "排队中",
       running: "运行中",
+      waiting_roi: "等待选择 ROI",
       waiting_review: "等待校对",
       succeeded: "已完成",
       failed: "失败",
@@ -223,6 +224,7 @@ const messages: Record<UiLanguage, Messages> = {
     status: {
       queued: "queued",
       running: "running",
+      waiting_roi: "waiting ROI",
       waiting_review: "waiting review",
       succeeded: "succeeded",
       failed: "failed",

@@ -63,6 +63,10 @@ class VSESubtitleAreasUpdate(BaseModel):
     subtitle_areas: list[list[float]]
 
 
+class TaskRoiUpdate(BaseModel):
+    subtitle_areas: list[list[float]]
+
+
 def normalize_proxy_port(value: str) -> str:
     proxy_port = value.strip()
     if not proxy_port:
@@ -294,6 +298,54 @@ def _video_source_path(task: dict) -> Path:
     return path
 
 
+def _task_subtitle_areas(task: dict) -> list[list[float]]:
+    return normalize_subtitle_areas(task.get("subtitle_areas") or database.get_vse_settings()["subtitle_areas"])
+
+
+@app.get("/api/tasks/{task_id}/roi")
+def task_roi(task_id: str) -> dict:
+    task = database.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found.")
+    video_file = _video_source_path(task)
+    return {
+        "task_id": task_id,
+        "video_file": str(video_file),
+        "subtitle_areas": _task_subtitle_areas(task),
+        "roi_completed": bool(task.get("roi_completed")),
+    }
+
+
+@app.get("/api/tasks/{task_id}/roi/frame")
+def task_roi_frame(task_id: str, width: int = 960, time_ms: int = 3000) -> Response:
+    from .adapters.subtitle_ocr import sample_video_frame_image
+
+    task = database.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found.")
+    video_file = _video_source_path(task)
+    time_ms = max(0, int(time_ms))
+    image = sample_video_frame_image(video_file, time_ms, time_ms, width)
+    if not image:
+        raise HTTPException(status_code=500, detail="Failed to render video frame.")
+    return Response(content=image, media_type="image/jpeg")
+
+
+@app.post("/api/tasks/{task_id}/roi")
+def save_task_roi(task_id: str, payload: TaskRoiUpdate) -> dict:
+    task = database.get_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found.")
+    if task["status"] == "running":
+        raise HTTPException(status_code=409, detail="Cannot edit ROI while the task is running.")
+    if not task.get("session_path"):
+        raise HTTPException(status_code=404, detail="Source video is not available yet.")
+    ensure_runtime_ready()
+    database.mark_roi_completed(task_id, normalize_subtitle_areas(payload.subtitle_areas))
+    worker.enqueue(task_id)
+    return database.get_task(task_id)
+
+
 @app.get("/api/tasks/{task_id}/subtitles")
 def get_subtitles(task_id: str) -> dict:
     task = database.get_task(task_id)
@@ -337,7 +389,7 @@ def subtitle_debug(task_id: str) -> dict:
         raise HTTPException(status_code=404, detail="Task not found.")
     subtitles_file = _subtitles_path(task)
     video_file = _video_source_path(task)
-    subtitle_areas = database.get_vse_settings()["subtitle_areas"]
+    subtitle_areas = _task_subtitle_areas(task)
     entries = json.loads(subtitles_file.read_text(encoding="utf-8"))
     preview_entries = [dict(entry) for entry in entries]
     assign_speakers(preview_entries, preserve_existing=False)
@@ -383,7 +435,7 @@ def subtitle_debug_crop(task_id: str, subtitle_id: str, width: int = 640, area_i
     entry = next((item for item in entries if str(item.get("id")) == subtitle_id), None)
     if not entry:
         raise HTTPException(status_code=404, detail="Subtitle not found.")
-    subtitle_areas = database.get_vse_settings()["subtitle_areas"]
+    subtitle_areas = _task_subtitle_areas(task)
     if area_index is not None and 0 <= area_index < len(subtitle_areas):
         area = tuple(subtitle_areas[area_index])
     else:

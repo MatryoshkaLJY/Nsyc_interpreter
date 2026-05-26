@@ -118,6 +118,27 @@ def test_subtitle_patch_and_continue(monkeypatch, tmp_path):
     assert enqueued == [task_id]
 
 
+def test_task_roi_save_marks_ready_and_enqueues(monkeypatch, tmp_path):
+    configure_tmp_runtime(monkeypatch, tmp_path)
+    enqueued: list[str] = []
+    monkeypatch.setattr(main.worker, "enqueue", lambda task_id: enqueued.append(task_id))
+    task_id = database.create_task("https://www.bilibili.com/video/BV1xx411c7mD", task_id="BV1xx411c7mD")
+    session = config.WORKFOLDER / "uploader" / "title__BV1xx411c7mD"
+    (session / "media").mkdir(parents=True)
+    (session / "media" / "video_source.mp4").write_bytes(b"video")
+    database.update_task(task_id, session_path=str(session), status="waiting_roi", current_stage="download")
+
+    result = main.save_task_roi(
+        task_id,
+        main.TaskRoiUpdate(subtitle_areas=[[0.7, 0.9, 0.1, 0.8], [0.4, 0.55, 0.2, 0.7]]),
+    )
+
+    assert result["status"] == "queued"
+    assert result["roi_completed"] is True
+    assert result["subtitle_areas"] == [[0.7, 0.9, 0.1, 0.8], [0.4, 0.55, 0.2, 0.7]]
+    assert enqueued == [task_id]
+
+
 def test_subtitle_debug_returns_recluster_preview_and_crop(monkeypatch, tmp_path):
     from backend.app.adapters import subtitle_ocr
 

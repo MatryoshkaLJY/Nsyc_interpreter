@@ -37,6 +37,7 @@ def _cached_session(tmp_path: Path) -> Path:
 def test_pipeline_marks_all_stages_succeeded(monkeypatch, tmp_path):
     configure_db(monkeypatch, tmp_path)
     task_id = database.create_task("https://www.bilibili.com/video/BV1xx411c7mD")
+    database.update_task(task_id, roi_completed=True)
     final_path = tmp_path / "final.mp4"
     final_path.write_bytes(b"mp4")
 
@@ -56,12 +57,36 @@ def test_pipeline_marks_all_stages_succeeded(monkeypatch, tmp_path):
     assert [stage["status"] for stage in task["stages"]] == ["succeeded"] * 9
 
 
+def test_pipeline_pauses_after_download_for_roi(monkeypatch, tmp_path):
+    configure_db(monkeypatch, tmp_path)
+    task_id = database.create_task("https://www.bilibili.com/video/BV1xx411c7mD")
+
+    monkeypatch.setattr(PipelineRunner, "_download", _noop_stage)
+
+    visited: list[str] = []
+
+    def demucs(self, task):
+        visited.append("demucs")
+
+    monkeypatch.setattr(PipelineRunner, "_demucs", demucs)
+
+    PipelineRunner(task_id).run()
+    task = database.get_task(task_id)
+    stages = {stage["name"]: stage for stage in task["stages"]}
+
+    assert task["status"] == "waiting_roi"
+    assert stages["download"]["status"] == "succeeded"
+    assert stages["demucs"]["status"] == "pending"
+    assert visited == []
+
+
 def test_manual_review_pauses_after_ocr(monkeypatch, tmp_path):
     configure_db(monkeypatch, tmp_path)
     task_id = database.create_task(
         "https://www.bilibili.com/video/BV1xx411c7mD",
         review_mode="manual",
     )
+    database.update_task(task_id, roi_completed=True)
 
     for name in ("_download", "_demucs", "_subtitle_ocr"):
         monkeypatch.setattr(PipelineRunner, name, _noop_stage)
@@ -91,6 +116,7 @@ def test_pipeline_resumes_after_manual_review(monkeypatch, tmp_path):
     )
     session = _cached_session(tmp_path)
     database.update_task(task_id, session_path=str(session), review_completed=True)
+    database.update_task(task_id, roi_completed=True)
     for name in ("download", "demucs", "subtitle_ocr"):
         database.update_stage(task_id, name, status="succeeded", completed_at=database.now_iso())
 
